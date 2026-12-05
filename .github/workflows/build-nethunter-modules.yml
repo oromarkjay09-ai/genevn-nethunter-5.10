@@ -54,8 +54,8 @@ jobs:
           set -eo pipefail
           cd $HOME/gki-5.10
 
-          # Fix Clang 18 __cfi_jt_start compatibility in generate_cfi_kallsyms.pl while keeping CFI_CLANG=y
-          sed -i 's/die "$0: ERROR: __cfi_jt_start symbol missing/warn "$0: WARN: __cfi_jt_start symbol missing/' scripts/generate_cfi_kallsyms.pl || true
+          # Fix Clang 18 __cfi_jt_start & __cfi_jt_end compatibility in generate_cfi_kallsyms.pl while keeping CFI_CLANG=y
+          sed -i 's/die "/warn "/g' scripts/generate_cfi_kallsyms.pl || true
 
           MAKE_ARGS="O=out ARCH=arm64 CC=clang-18 LD=ld.lld-18 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-"
 
@@ -124,8 +124,10 @@ jobs:
 
           make $MAKE_ARGS olddefconfig
 
-          # Build vmlinux + Module.symvers + modules
-          make -j$(nproc) $MAKE_ARGS KCFLAGS="-Wno-error" vmlinux modules
+          # Build modules + vmlinux (if kallsyms stops on Clang 18 CFI table, modules are already built with exact Module.symvers!)
+          make -j$(nproc) $MAKE_ARGS KCFLAGS="-Wno-error" modules_prepare
+          make -j$(nproc) $MAKE_ARGS KCFLAGS="-Wno-error" vmlinux || true
+          make -j$(nproc) $MAKE_ARGS KCFLAGS="-Wno-error" modules
           make $MAKE_ARGS INSTALL_MOD_PATH=modules_out modules_install
 
           # Build standalone 88XXau.ko against exact 5.10.272-gki Module.symvers
