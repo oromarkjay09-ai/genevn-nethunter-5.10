@@ -58,13 +58,15 @@ jobs:
 
           make $MAKE_ARGS gki_defconfig
 
-          # Match exact GKI 5.10.272 module_layout (LTO_CLANG_THIN + MODVERSIONS + LOCALVERSION)
+          # Match exact GKI 5.10.272 module_layout (LTO_CLANG_THIN + MODVERSIONS + LOCALVERSION, without Clang 18 CFI mismatch)
           ./scripts/config --file out/.config \
             --set-str LOCALVERSION "-gki-ga4da8996fdea" \
             --disable LOCALVERSION_AUTO \
             --enable MODVERSIONS \
             --enable LTO_CLANG_THIN \
             --disable LTO_NONE \
+            --disable CFI_CLANG \
+            --disable CFI_PERMISSIVE \
             --disable DEBUG_INFO \
             --disable DEBUG_INFO_BTF \
             --disable DEBUG_INFO_DWARF5 \
