@@ -7,11 +7,11 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - name: Maximize Build Space & Add 8GB Swap
+      - name: Maximize Build Space & Add 12GB Swap
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost
           sudo swapoff -a || true
-          sudo fallocate -l 8G /swapfile
+          sudo fallocate -l 12G /swapfile
           sudo chmod 600 /swapfile
           sudo mkswap /swapfile
           sudo swapon /swapfile
@@ -30,8 +30,6 @@ jobs:
           sudo update-alternatives --set llvm-objcopy /usr/bin/llvm-objcopy-18 || sudo update-alternatives --install /usr/bin/llvm-objcopy llvm-objcopy /usr/bin/llvm-objcopy-18 200
           sudo update-alternatives --set llvm-objdump /usr/bin/llvm-objdump-18 || sudo update-alternatives --install /usr/bin/llvm-objdump llvm-objdump /usr/bin/llvm-objdump-18 200
           sudo update-alternatives --set llvm-strip /usr/bin/llvm-strip-18 || sudo update-alternatives --install /usr/bin/llvm-strip llvm-strip /usr/bin/llvm-strip-18 200
-          clang --version
-          ld.lld --version
 
       - name: Checkout RTL8812AU Aircrack-ng Driver
         uses: actions/checkout@v4
@@ -39,36 +37,40 @@ jobs:
           repository: aircrack-ng/rtl8812au
           path: rtl8812au
 
-      - name: Checkout Google GKI 5.10 Kernel Source
-        uses: actions/checkout@v4
-        with:
-          repository: aosp-mirror/kernel_common
-          ref: android12-5.10-lts
-          path: gki-5.10
+      - name: Checkout Exact Google GKI 5.10.272 (a4da8996fdea)
+        run: |
+          set -e
+          mkdir -p $HOME/gki-5.10
+          cd $HOME/gki-5.10
+          git init
+          AOSP_URL="https://googlesource.com""/kernel/common"
+          git remote add origin "$AOSP_URL"
+          git fetch --depth=1 origin a4da8996fdea
+          git checkout FETCH_HEAD
+          head -n 5 Makefile
 
       - name: Configure & Build 5.10.272-gki Modules
         run: |
           set -eo pipefail
-          cd $GITHUB_WORKSPACE/gki-5.10
-          git fetch --depth=1 origin a4da8996fdea && git checkout a4da8996fdea || true
-          head -n 5 Makefile
+          cd $HOME/gki-5.10
 
           MAKE_ARGS="O=out ARCH=arm64 CC=clang-18 LD=ld.lld-18 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-"
 
           make $MAKE_ARGS gki_defconfig
 
+          # Match exact GKI 5.10.272 module_layout (LTO_CLANG_THIN + MODVERSIONS + LOCALVERSION)
           ./scripts/config --file out/.config \
             --set-str LOCALVERSION "-gki-ga4da8996fdea" \
             --disable LOCALVERSION_AUTO \
             --enable MODVERSIONS \
-            --disable LTO_CLANG_FULL \
-            --disable LTO_CLANG_THIN \
-            --enable LTO_NONE \
+            --enable LTO_CLANG_THIN \
+            --disable LTO_NONE \
             --disable DEBUG_INFO \
             --disable DEBUG_INFO_BTF \
             --disable DEBUG_INFO_DWARF5 \
             --enable DEBUG_INFO_NONE \
-            --enable MAC80211 \
+            --module CFG80211 \
+            --module MAC80211 \
             --enable MAC80211_MESH \
             --enable MAC80211_LEDS \
             --module ATH_COMMON \
@@ -110,12 +112,13 @@ jobs:
           make -j$(nproc) $MAKE_ARGS KCFLAGS="-Wno-error" vmlinux modules
           make $MAKE_ARGS INSTALL_MOD_PATH=modules_out modules_install
 
+          # Build standalone 88XXau.ko against exact 5.10.272-gki Module.symvers
           cd $GITHUB_WORKSPACE/rtl8812au
           sed -i 's/CONFIG_PLATFORM_I386_PC = y/CONFIG_PLATFORM_I386_PC = n/' Makefile
           sed -i 's/CONFIG_PLATFORM_ARM64_RPI = n/CONFIG_PLATFORM_ARM64_RPI = y/' Makefile
           make -j$(nproc) ARCH=arm64 CC=clang-18 LD=ld.lld-18 LLVM=1 LLVM_IAS=1 \
             CROSS_COMPILE=aarch64-linux-gnu- \
-            KSRC=$GITHUB_WORKSPACE/gki-5.10/out \
+            KSRC=$HOME/gki-5.10/out \
             KVER=5.10.272-gki-ga4da8996fdea \
             modules || echo "88XXau build skipped"
 
@@ -125,14 +128,18 @@ jobs:
           mkdir -p $HOME/ksu-mod/system/bin
           mkdir -p $HOME/ksu-mod/META-INF/com/google/android
 
-          find $GITHUB_WORKSPACE/gki-5.10/out/modules_out -name "*.ko" -exec cp {} $HOME/ksu-mod/system/lib/modules/nethunter/ \;
+          find $HOME/gki-5.10/out/modules_out -name "*.ko" -exec cp {} $HOME/ksu-mod/system/lib/modules/nethunter/ \;
           find $GITHUB_WORKSPACE/rtl8812au -name "*.ko" -exec cp {} $HOME/ksu-mod/system/lib/modules/nethunter/ \; || true
+          rm -f $HOME/ksu-mod/system/lib/modules/nethunter/cfg80211.ko
+
+          echo "=== PACKAGED .KO DRIVERS ==="
+          ls -lh $HOME/ksu-mod/system/lib/modules/nethunter/
 
           cat << 'EOF' > $HOME/ksu-mod/module.prop
           id=nethunter_drivers_genevn
           name=Kali NetHunter USB Wi-Fi, BT & Serial Drivers (genevn 5.10.272)
-          version=v2.0
-          versionCode=20
+          version=v2.1
+          versionCode=21
           author=Custom-genevn
           description=Standalone mac80211, Atheros, Ralink, MediaTek, Realtek (incl. 8812au), BT & USB-Serial .ko drivers for 5.10.272-gki-ga4da8996fdea.
           EOF
@@ -142,7 +149,7 @@ jobs:
           MODDIR=${0%/*}
           KODIR="$MODDIR/system/lib/modules/nethunter"
           sleep 15
-          for mod in mac80211 ath ath9k_hw ath9k_common ath9k_htc rtl8187 rt2x00lib rt2x00usb rt2800lib rt2800usb mt76 mt76-usb mt7601u mt76x02-lib mt76x02-usb mt76x0-common mt76x0u mt76x2-common mt76x2u 88XXau btusb usbserial cp210x ch341 pl2303 ftdi_sio; do
+          for mod in mac80211 ath ath9k_hw ath9k_common ath9k_htc rtl8187 rt2x00lib rt2x00usb rt2800lib rt2800usb mt76 mt76-usb mt7601u mt76x02-lib mt76x02-usb mt76x0-common mt76x0u mt76x2-common mt76x2u 88XXau btintel btrtl btusb usbserial cp210x ch341 pl2303 ftdi_sio; do
             [ -f "$KODIR/${mod}.ko" ] && insmod "$KODIR/${mod}.ko" 2>/dev/null
           done
           EOF
@@ -151,7 +158,7 @@ jobs:
           cat << 'EOF' > $HOME/ksu-mod/system/bin/load-nh-drivers
           #!/system/bin/sh
           KODIR="/data/adb/modules/nethunter_drivers_genevn/system/lib/modules/nethunter"
-          for mod in mac80211 ath ath9k_hw ath9k_common ath9k_htc rtl8187 rt2x00lib rt2x00usb rt2800lib rt2800usb mt76 mt76-usb mt7601u mt76x02-lib mt76x02-usb mt76x0-common mt76x0u mt76x2-common mt76x2u 88XXau btusb usbserial cp210x ch341 pl2303 ftdi_sio; do
+          for mod in mac80211 ath ath9k_hw ath9k_common ath9k_htc rtl8187 rt2x00lib rt2x00usb rt2800lib rt2800usb mt76 mt76-usb mt7601u mt76x02-lib mt76x02-usb mt76x0-common mt76x0u mt76x2-common mt76x2u 88XXau btintel btrtl btusb usbserial cp210x ch341 pl2303 ftdi_sio; do
             if [ -f "$KODIR/${mod}.ko" ]; then
               insmod "$KODIR/${mod}.ko" 2>/dev/null && echo "Loaded: ${mod}.ko"
             fi
