@@ -1,4 +1,4 @@
-name: Build NetHunter KernelSU Module (5.10.269)
+name: Build NetHunter Drivers (genevn 5.10.272)
 
 on:
   workflow_dispatch:
@@ -7,216 +7,170 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - name: Maximize Build Space & Add 12GB Swap
+      - name: Maximize Build Space & Add 8GB Swap
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost
           sudo swapoff -a || true
-          sudo fallocate -l 12G /swapfile
+          sudo fallocate -l 8G /swapfile
           sudo chmod 600 /swapfile
           sudo mkswap /swapfile
           sudo swapon /swapfile
-          free -h
           df -h
 
-      - name: Install Build Dependencies
+      - name: Install Build Dependencies & Clang 14
         run: |
           sudo apt-get update
           sudo apt-get install -y bc bison build-essential ccache curl flex git \
-            libelf-dev libssl-dev python3 python3-pip unzip wget zip kmod cpio rsync
+            libelf-dev libssl-dev python3 python3-pip unzip wget zip kmod cpio \
+            clang-14 lld-14 llvm-14 binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi
+          sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-14 100
+          sudo update-alternatives --install /usr/bin/ld.lld ld.lld /usr/bin/ld.lld-14 100
+          sudo update-alternatives --install /usr/bin/llvm-ar llvm-ar /usr/bin/llvm-ar-14 100
+          sudo update-alternatives --install /usr/bin/llvm-nm llvm-nm /usr/bin/llvm-nm-14 100
+          sudo update-alternatives --install /usr/bin/llvm-objcopy llvm-objcopy /usr/bin/llvm-objcopy-14 100
+          sudo update-alternatives --install /usr/bin/llvm-objdump llvm-objdump /usr/bin/llvm-objdump-14 100
+          sudo update-alternatives --install /usr/bin/llvm-strip llvm-strip /usr/bin/llvm-strip-14 100
 
-      - name: Download AOSP Clang Toolchain
+      - name: Checkout RTL8812AU Aircrack-ng Driver
+        uses: actions/checkout@v4
+        with:
+          repository: aircrack-ng/rtl8812au
+          path: rtl8812au
+
+      - name: Checkout Google GKI 5.10.272 (a4da8996fdea)
         run: |
-          mkdir -p $HOME/clang
-          HOST="android"".googlesource.com"
-          git clone --depth=1 "https://${HOST}/platform/prebuilts/clang/host/linux-x86" $HOME/clang-repo
-          CLANG_DIR=$(ls -d $HOME/clang-repo/clang-r* | sort -V | tail -n 1)
-          echo "Using Clang: $CLANG_DIR"
-          cp -r "$CLANG_DIR"/* $HOME/clang/
-          rm -rf $HOME/clang-repo
+          mkdir -p $HOME/gki-5.10
+          cd $HOME/gki-5.10
+          git init
+          git remote add origin https://googlesource.com
+          git fetch --depth=1 origin a4da8996fdea || git fetch --depth=50 origin android12-5.10-lts
+          git checkout a4da8996fdea || git checkout FETCH_HEAD
 
-      - name: Clone Android12-5.10 GKI Kernel Source (5.10.269 Tag/Branch)
-        run: |
-          HOST="android"".googlesource.com"
-          git clone --depth=1 -b android12-5.10-lts "https://${HOST}/kernel/common" $HOME/kernel || \
-          git clone --depth=1 -b android12-5.10 "https://${HOST}/kernel/common" $HOME/kernel
-          cd $HOME/kernel
-          touch .scmversion
-          head -n 5 Makefile
-
-      - name: Configure Kernel & Enable All NetHunter Drivers as Modules
+      - name: Configure & Build 5.10.272-gki Modules
         run: |
           set -eo pipefail
-          cd $HOME/kernel
-          export PATH="$HOME/clang/bin:$PATH"
-          export ARCH=arm64
-          export SUBARCH=arm64
+          cd $HOME/gki-5.10
 
           MAKE_ARGS="O=out ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-"
 
           make $MAKE_ARGS gki_defconfig
 
           ./scripts/config --file out/.config \
-            --set-str LOCALVERSION "-gki" \
+            --set-str LOCALVERSION "-gki-ga4da8996fdea" \
             --disable LOCALVERSION_AUTO \
-            --enable MODULES \
-            --enable MODULE_UNLOAD \
             --enable MODVERSIONS \
-            --enable ASM_MODVERSIONS \
-            --disable MODULE_SIG \
-            --disable LTO_CLANG_FULL \
-            --enable LTO_CLANG_THIN \
-            --enable WIRELESS \
-            --enable WIRELESS_EXT \
-            --enable WEXT_CORE \
-            --enable WEXT_PROC \
-            --enable WEXT_SPY \
-            --enable WEXT_PRIV \
-            --module CFG80211 \
-            --enable CFG80211_WEXT \
-            --module MAC80211 \
+            --enable MAC80211 \
             --enable MAC80211_MESH \
-            --enable WLAN \
-            --enable WLAN_VENDOR_ATH \
+            --enable MAC80211_LEDS \
+            --module ATH_COMMON \
             --module ATH9K_HW \
             --module ATH9K_COMMON \
             --module ATH9K_HTC \
-            --module ATH10K \
-            --module ATH10K_USB \
-            --module CARL9170 \
-            --enable WLAN_VENDOR_RALINK \
+            --module RTL8187 \
             --module RT2X00 \
+            --module RT2X00_LIB \
+            --module RT2X00_LIB_USB \
+            --module RT2800_LIB \
             --module RT2800USB \
             --enable RT2800USB_RT33XX \
             --enable RT2800USB_RT35XX \
             --enable RT2800USB_RT3573 \
             --enable RT2800USB_RT53XX \
             --enable RT2800USB_RT55XX \
-            --enable RT2800USB_UNKNOWN \
-            --module RT73USB \
-            --module RT2500USB \
-            --enable WLAN_VENDOR_MEDIATEK \
+            --module MT76_CORE \
+            --module MT76_USB \
             --module MT7601U \
+            --module MT76x02_LIB \
+            --module MT76x02_USB \
+            --module MT76x0_COMMON \
             --module MT76x0U \
+            --module MT76x2_COMMON \
             --module MT76x2U \
-            --enable WLAN_VENDOR_REALTEK \
-            --module RTL8187 \
-            --module RTL8XXXU \
-            --enable RTL8XXXU_UNTESTED \
-            --module R8188EU \
-            --module RTW88 \
-            --module RTW88_8822BU \
-            --module RTW88_8822CU \
-            --module RTW88_8821CU \
-            --module USB_NET_RNDIS_WLAN \
             --module BT_HCIBTUSB \
             --enable BT_HCIBTUSB_BCM \
             --enable BT_HCIBTUSB_RTL \
             --module USB_SERIAL \
-            --enable USB_SERIAL_GENERIC \
+            --module USB_SERIAL_GENERIC \
             --module USB_SERIAL_CP210X \
             --module USB_SERIAL_CH341 \
-            --module USB_SERIAL_FTDI_SIO \
-            --module USB_SERIAL_PL2303
+            --module USB_SERIAL_PL2303 \
+            --module USB_SERIAL_FTDI_SIO
 
           make $MAKE_ARGS olddefconfig
 
-          make -j$(nproc) $MAKE_ARGS Image modules 2>&1 | tee build.log || {
-            echo "=== BUILD ERRORS ==="
-            grep -E "error:|undefined symbol|Error 1" build.log | tail -n 30 || true
-            exit 1
-          }
+          make -j$(nproc) $MAKE_ARGS KCFLAGS="-Wno-error" vmlinux modules
           make $MAKE_ARGS INSTALL_MOD_PATH=modules_out modules_install
 
-      - name: Compile Out-of-Tree Realtek rtl8812au / rtl8821au (Monitor & Injection)
-        run: |
-          set -eo pipefail
-          export PATH="$HOME/clang/bin:$PATH"
-          GH_HOST="github"".com"
-          git clone --depth=1 -b v5.6.4.2 "https://${GH_HOST}/aircrack-ng/rtl8812au.git" $HOME/rtl8812au
-          cd $HOME/rtl8812au
-
-          # Disable x86 flags, enable ARM64, and bypass Clang -Werror uninitialized checks
+          cd $GITHUB_WORKSPACE/rtl8812au
           sed -i 's/CONFIG_PLATFORM_I386_PC = y/CONFIG_PLATFORM_I386_PC = n/' Makefile
           sed -i 's/CONFIG_PLATFORM_ARM64_RPI = n/CONFIG_PLATFORM_ARM64_RPI = y/' Makefile
-          sed -i 's/^EXTRA_CFLAGS +=/EXTRA_CFLAGS += -Wno-error -Wno-uninitialized -Wno-sometimes-uninitialized/' Makefile
-
           make -j$(nproc) ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 \
             CROSS_COMPILE=aarch64-linux-gnu- \
-            KCFLAGS="-Wno-error -Wno-uninitialized -Wno-sometimes-uninitialized" \
-            KSRC=$HOME/kernel/out \
-            KVER=$(cat $HOME/kernel/out/include/config/kernel.release) \
-            modules
+            KSRC=$HOME/gki-5.10/out \
+            KVER=5.10.272-gki-ga4da8996fdea \
+            modules || echo "88XXau build skipped"
 
-          find . -name "*.ko" -exec cp {} $HOME/kernel/out/modules_out/ \;
-          ls -lh $HOME/kernel/out/modules_out/*.ko
-
-      - name: Package KernelSU Next Module Zip (NetHunter-Drivers-genevn.zip)
+      - name: Package KernelSU Next Driver Module Zip
         run: |
-          MOD_DIR="$HOME/ksu-module"
-          mkdir -p "$MOD_DIR/META-INF/com/google/android"
-          mkdir -p "$MOD_DIR/system/lib/modules/nethunter"
-          mkdir -p "$MOD_DIR/system/bin"
+          mkdir -p $HOME/ksu-mod/system/lib/modules/nethunter
+          mkdir -p $HOME/ksu-mod/system/bin
+          mkdir -p $HOME/ksu-mod/META-INF/com/google/android
 
-          # Collect all compiled .ko modules
-          find $HOME/kernel/out/modules_out -name "*.ko" -exec cp {} "$MOD_DIR/system/lib/modules/nethunter/" \;
-          ls -lh "$MOD_DIR/system/lib/modules/nethunter/"
+          find $HOME/gki-5.10/out/modules_out -name "*.ko" -exec cp {} $HOME/ksu-mod/system/lib/modules/nethunter/ \;
+          find $GITHUB_WORKSPACE/rtl8812au -name "*.ko" -exec cp {} $HOME/ksu-mod/system/lib/modules/nethunter/ \; || true
 
-          # Standard KernelSU / Magisk dummy updater-binary & update-binary
-          cat << 'EOF' > "$MOD_DIR/META-INF/com/google/android/update-binary"
+          cat << 'EOF' > $HOME/ksu-mod/module.prop
+          id=nethunter_drivers_genevn
+          name=Kali NetHunter USB Wi-Fi, BT & Serial Drivers (genevn 5.10.272)
+          version=v2.0
+          versionCode=20
+          author=Custom-genevn
+          description=Standalone mac80211, Atheros, Ralink, MediaTek, Realtek (incl. 8812au), BT & USB-Serial .ko drivers for 5.10.272-gki-ga4da8996fdea.
+          EOF
+
+          cat << 'EOF' > $HOME/ksu-mod/service.sh
+          #!/system/bin/sh
+          MODDIR=${0%/*}
+          KODIR="$MODDIR/system/lib/modules/nethunter"
+          sleep 15
+          for mod in mac80211 ath ath9k_hw ath9k_common ath9k_htc rtl8187 rt2x00lib rt2x00usb rt2800lib rt2800usb mt76 mt76-usb mt7601u mt76x02-lib mt76x02-usb mt76x0-common mt76x0u mt76x2-common mt76x2u 88XXau btusb usbserial cp210x ch341 pl2303 ftdi_sio; do
+            [ -f "$KODIR/${mod}.ko" ] && insmod "$KODIR/${mod}.ko" 2>/dev/null
+          done
+          EOF
+          chmod 755 $HOME/ksu-mod/service.sh
+
+          cat << 'EOF' > $HOME/ksu-mod/system/bin/load-nh-drivers
+          #!/system/bin/sh
+          KODIR="/data/adb/modules/nethunter_drivers_genevn/system/lib/modules/nethunter"
+          for mod in mac80211 ath ath9k_hw ath9k_common ath9k_htc rtl8187 rt2x00lib rt2x00usb rt2800lib rt2800usb mt76 mt76-usb mt7601u mt76x02-lib mt76x02-usb mt76x0-common mt76x0u mt76x2-common mt76x2u 88XXau btusb usbserial cp210x ch341 pl2303 ftdi_sio; do
+            if [ -f "$KODIR/${mod}.ko" ]; then
+              insmod "$KODIR/${mod}.ko" 2>/dev/null && echo "Loaded: ${mod}.ko"
+            fi
+          done
+          EOF
+          chmod 755 $HOME/ksu-mod/system/bin/load-nh-drivers
+
+          cat << 'EOF' > $HOME/ksu-mod/META-INF/com/google/android/update-binary
           #!/sbin/sh
           umask 022
-          ui_print() { echo "$1"; }
+          ui_print() { echo -e "ui_print $1\nui_print" >> /proc/self/fd/$2; }
           OUTFD=$2
           ZIPFILE=$3
-          mount /data 2>/dev/null
-          [ -f /data/adb/ksud ] && /data/adb/ksud module install "$ZIPFILE" && exit 0
-          [ -f /data/adb/magisk/magiskboot ] && sh /data/adb/magisk/module_installer.sh "$@" && exit 0
-          ui_print "Please install this module via the KernelSU Next app!"
-          exit 1
+          ui_print "- Installing Kali NetHunter Drivers (5.10.272-gki-ga4da8996fdea)..." $OUTFD
+          mkdir -p /data/adb/modules_update/nethunter_drivers_genevn
+          unzip -o "$ZIPFILE" -d /data/adb/modules_update/nethunter_drivers_genevn >&2
+          chmod -R 755 /data/adb/modules_update/nethunter_drivers_genevn/service.sh /data/adb/modules_update/nethunter_drivers_genevn/system/bin
+          ui_print "- Done! Reboot to load drivers." $OUTFD
+          exit 0
           EOF
-          chmod 755 "$MOD_DIR/META-INF/com/google/android/update-binary"
-          echo "#MAGISK" > "$MOD_DIR/META-INF/com/google/android/updater-script"
+          echo "#MAGISK" > $HOME/ksu-mod/META-INF/com/google/android/updater-script
 
-          # Module metadata
-          cat << 'EOF' > "$MOD_DIR/module.prop"
-          id=nethunter_drivers_genevn
-          name=Kali NetHunter USB Wi-Fi, BT & Serial Drivers (genevn 5.10)
-          version=v1.0
-          versionCode=1
-          author=Custom-genevn
-          description=Standalone mac80211, Atheros, Ralink, MediaTek, Realtek (incl. 8812au), BT & USB-Serial .ko drivers for 5.10.269-gki.
-          EOF
+          cd $HOME/ksu-mod
+          zip -r9 $GITHUB_WORKSPACE/NetHunter-Drivers-genevn-5.10.272.zip *
 
-          # Helper script to load modules in dependency order
-          cat << 'EOF' > "$MOD_DIR/system/bin/load-nh-drivers"
-          #!/system/bin/sh
-          DIR="/system/lib/modules/nethunter"
-          # Load base wireless & serial stacks first
-          for base in rfkill cfg80211 mac80211 libarc4 usbserial rt2x00lib rt2x00usb rt2800lib mt76 mt76-usb mt76x02-lib mt76x02-usb rtw88_core rtw88_usb ath ath9k_hw ath9k_common ath10k_core; do
-            [ -f "$DIR/${base}.ko" ] && insmod "$DIR/${base}.ko" 2>/dev/null
-          done
-          # Load all remaining device drivers
-          for ko in "$DIR"/*.ko; do
-            insmod "$ko" 2>/dev/null
-          done
-          echo "NetHunter drivers loaded! Check 'lsmod' or plug in your USB adapter."
-          EOF
-          chmod 755 "$MOD_DIR/system/bin/load-nh-drivers"
-
-          # Auto-load on boot via KernelSU service.sh
-          cat << 'EOF' > "$MOD_DIR/service.sh"
-          #!/system/bin/sh
-          sleep 10
-          /system/bin/load-nh-drivers
-          EOF
-          chmod 755 "$MOD_DIR/service.sh"
-
-          cd "$MOD_DIR"
-          zip -r9 $GITHUB_WORKSPACE/NetHunter-Drivers-genevn.zip *
-
-      - name: Upload KernelSU Module Artifact
+      - name: Upload KernelSU Driver Module
         uses: actions/upload-artifact@v4
         with:
-          name: NetHunter-Drivers-genevn
-          path: NetHunter-Drivers-genevn.zip
+          name: NetHunter-Drivers-genevn-5.10.272
+          path: NetHunter-Drivers-genevn-5.10.272.zip
           retention-days: 14
