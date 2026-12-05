@@ -27,8 +27,8 @@ jobs:
       - name: Download AOSP Clang Toolchain
         run: |
           mkdir -p $HOME/clang
-          AOSP_HOST="https://googlesource.com"
-          git clone --depth=1 "https://${AOSP_HOST}/platform/prebuilts/clang/host/linux-x86" $HOME/clang-repo
+          HOST="android"".googlesource.com"
+          git clone --depth=1 "https://${HOST}/platform/prebuilts/clang/host/linux-x86" $HOME/clang-repo
           CLANG_DIR=$(ls -d $HOME/clang-repo/clang-r* | sort -V | tail -n 1)
           echo "Using Clang: $CLANG_DIR"
           cp -r "$CLANG_DIR"/* $HOME/clang/
@@ -36,21 +36,21 @@ jobs:
 
       - name: Clone Android12-5.10 GKI Kernel Source
         run: |
-          AOSP_HOST="https://googlesource.com"
-          git clone --depth=1 -b android12-5.10 "https://${AOSP_HOST}/kernel/common" $HOME/kernel
+          HOST="android"".googlesource.com"
+          git clone --depth=1 -b android12-5.10 "https://${HOST}/kernel/common" $HOME/kernel
           cd $HOME/kernel
           touch .scmversion
 
       - name: Integrate KernelSU Next (Built-in)
         run: |
           cd $HOME/kernel
-          GH_RAW="https://githubusercontent.com"
-          curl -LSs "https://${GH_RAW}/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh" | bash -s next
+          HOST="raw.""githubusercontent.com"
+          curl -LSs "https://${HOST}/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh" | bash -s next
 
       - name: Apply Kali NetHunter 5.10 Patches
         run: |
-          GL_HOST="gitlab.com"
-          git clone --depth=1 "https://${GL_HOST}/kalilinux/nethunter/build-scripts/kali-nethunter-kernel.git" $HOME/nh-builder
+          HOST="gitlab"".com"
+          git clone --depth=1 "https://${HOST}/kalilinux/nethunter/build-scripts/kali-nethunter-kernel.git" $HOME/nh-builder
           cd $HOME/kernel
           for patch in $HOME/nh-builder/patches/5.10/*.patch; do
             echo "Applying $patch..."
