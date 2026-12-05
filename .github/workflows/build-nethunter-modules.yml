@@ -37,19 +37,18 @@ jobs:
           repository: aircrack-ng/rtl8812au
           path: rtl8812au
 
-      - name: Checkout Google GKI 5.10.272 (a4da8996fdea)
-        run: |
-          mkdir -p $HOME/gki-5.10
-          cd $HOME/gki-5.10
-          git init
-          git remote add origin https://googlesource.com
-          git fetch --depth=1 origin a4da8996fdea || git fetch --depth=50 origin android12-5.10-lts
-          git checkout a4da8996fdea || git checkout FETCH_HEAD
+      - name: Checkout Google GKI 5.10 Kernel Source
+        uses: actions/checkout@v4
+        with:
+          repository: aosp-mirror/kernel_common
+          ref: android12-5.10-lts
+          path: gki-5.10
 
       - name: Configure & Build 5.10.272-gki Modules
         run: |
           set -eo pipefail
-          cd $HOME/gki-5.10
+          cd $GITHUB_WORKSPACE/gki-5.10
+          git fetch --depth=1 origin a4da8996fdea && git checkout a4da8996fdea || true
 
           MAKE_ARGS="O=out ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-"
 
@@ -106,7 +105,7 @@ jobs:
           sed -i 's/CONFIG_PLATFORM_ARM64_RPI = n/CONFIG_PLATFORM_ARM64_RPI = y/' Makefile
           make -j$(nproc) ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 \
             CROSS_COMPILE=aarch64-linux-gnu- \
-            KSRC=$HOME/gki-5.10/out \
+            KSRC=$GITHUB_WORKSPACE/gki-5.10/out \
             KVER=5.10.272-gki-ga4da8996fdea \
             modules || echo "88XXau build skipped"
 
@@ -116,7 +115,7 @@ jobs:
           mkdir -p $HOME/ksu-mod/system/bin
           mkdir -p $HOME/ksu-mod/META-INF/com/google/android
 
-          find $HOME/gki-5.10/out/modules_out -name "*.ko" -exec cp {} $HOME/ksu-mod/system/lib/modules/nethunter/ \;
+          find $GITHUB_WORKSPACE/gki-5.10/out/modules_out -name "*.ko" -exec cp {} $HOME/ksu-mod/system/lib/modules/nethunter/ \;
           find $GITHUB_WORKSPACE/rtl8812au -name "*.ko" -exec cp {} $HOME/ksu-mod/system/lib/modules/nethunter/ \; || true
 
           cat << 'EOF' > $HOME/ksu-mod/module.prop
