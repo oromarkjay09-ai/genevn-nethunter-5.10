@@ -1,0 +1,137 @@
+name: Build NetHunter 5.10 GKI Kernel (genevn)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Maximize Build Space & Add 12GB Swap
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost
+          sudo swapoff -a || true
+          sudo fallocate -l 12G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+          free -h
+          df -h
+
+      - name: Install Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex git \
+            libelf-dev libssl-dev python3 python3-pip unzip wget zip kmod cpio rsync
+
+      - name: Download AOSP Clang Toolchain
+        run: |
+          mkdir -p $HOME/clang
+          AOSP_HOST="https://googlesource.com"
+          git clone --depth=1 "https://${AOSP_HOST}/platform/prebuilts/clang/host/linux-x86" $HOME/clang-repo
+          CLANG_DIR=$(ls -d $HOME/clang-repo/clang-r* | sort -V | tail -n 1)
+          echo "Using Clang: $CLANG_DIR"
+          cp -r "$CLANG_DIR"/* $HOME/clang/
+          rm -rf $HOME/clang-repo
+
+      - name: Clone Android12-5.10 GKI Kernel Source
+        run: |
+          AOSP_HOST="https://googlesource.com"
+          git clone --depth=1 -b android12-5.10 "https://${AOSP_HOST}/kernel/common" $HOME/kernel
+          cd $HOME/kernel
+          touch .scmversion
+
+      - name: Integrate KernelSU Next (Built-in)
+        run: |
+          cd $HOME/kernel
+          GH_RAW="https://githubusercontent.com"
+          curl -LSs "https://${GH_RAW}/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh" | bash -s next
+
+      - name: Apply Kali NetHunter 5.10 Patches
+        run: |
+          GL_HOST="gitlab.com"
+          git clone --depth=1 "https://${GL_HOST}/kalilinux/nethunter/build-scripts/kali-nethunter-kernel.git" $HOME/nh-builder
+          cd $HOME/kernel
+          for patch in $HOME/nh-builder/patches/5.10/*.patch; do
+            echo "Applying $patch..."
+            patch -p1 --forward < "$patch" || echo "Skipped/Already applied: $patch"
+          done
+
+      - name: Configure & Compile 5.10 GKI Kernel
+        run: |
+          set -eo pipefail
+          cd $HOME/kernel
+          export PATH="$HOME/clang/bin:$PATH"
+          export ARCH=arm64
+          export SUBARCH=arm64
+
+          MAKE_ARGS="O=out ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-"
+
+          # Start from official GKI 5.10 defconfig to preserve KMI symbol CRCs!
+          make $MAKE_ARGS gki_defconfig
+
+          # Enable Kali NetHunter HID, Wi-Fi injection, and USB adapter modules
+          ./scripts/config --file out/.config \
+            --set-str LOCALVERSION "-gki-NetHunter" \
+            --enable KPROBES \
+            --enable HAVE_KPROBES \
+            --enable KPROBE_EVENTS \
+            --enable OVERLAY_FS \
+            --enable USB_CONFIGFS \
+            --enable USB_CONFIGFS_F_HID \
+            --enable USB_CONFIGFS_F_MASS_STORAGE \
+            --enable USB_CONFIGFS_RNDIS \
+            --enable USB_CONFIGFS_ECM \
+            --enable USB_CONFIGFS_ACM \
+            --enable CFG80211 \
+            --enable CFG80211_WEXT \
+            --enable MAC80211 \
+            --enable MAC80211_MESH \
+            --module ATH9K_HTC \
+            --module RT2800USB \
+            --module RTL8187 \
+            --module BT_HCIBTUSB \
+            --disable LTO_CLANG_FULL \
+            --enable LTO_CLANG_THIN
+
+          make $MAKE_ARGS olddefconfig
+
+          make -j$(nproc) $MAKE_ARGS Image.gz modules 2>&1 | tee build.log || {
+            echo "=== BUILD ERRORS ==="
+            grep -E "error:|undefined symbol|Error 1" build.log | tail -n 30 || true
+            exit 1
+          }
+          make $MAKE_ARGS INSTALL_MOD_PATH=modules_out modules_install
+
+      - name: Download AnyKernel3
+        uses: actions/checkout@v4
+        with:
+          repository: osm0sis/AnyKernel3
+          path: AnyKernel3
+
+      - name: Package AnyKernel3 Flashable Zip (Image.gz Only)
+        run: |
+          cd $GITHUB_WORKSPACE/AnyKernel3
+          rm -rf .git README.md *placeholder
+
+          sed -i 's/kernel.string=.*/kernel.string=NetHunter-5.10-GKI-genevn/g' anykernel.sh
+          sed -i 's/device.name1=.*/device.name1=genevn/g' anykernel.sh
+          sed -i 's/device.name2=.*/device.name2=moto g stylus 5G - 2023/g' anykernel.sh
+          sed -i 's/IS_SLOT_DEVICE=0/IS_SLOT_DEVICE=1/g' anykernel.sh
+          sed -i 's|BLOCK=/dev/block/platform/omap/omap_hsmmc.0/by-name/boot;|BLOCK=auto;|g' anykernel.sh
+
+          # Copy ONLY Image.gz (leaves vendor_boot DTB completely untouched!)
+          cp $HOME/kernel/out/arch/arm64/boot/Image.gz .
+
+          # Copy external USB Wi-Fi / BT .ko modules
+          mkdir -p modules/system/lib/modules
+          find $HOME/kernel/out/modules_out -name "*.ko" -exec cp {} modules/system/lib/modules/ \;
+
+          zip -r9 $GITHUB_WORKSPACE/NetHunter-Kernel-genevn-5.10.zip *
+
+      - name: Upload Flashable Kernel Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NetHunter-Kernel-genevn-5.10
+          path: NetHunter-Kernel-genevn-5.10.zip
+          retention-days: 14
