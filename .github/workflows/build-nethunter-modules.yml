@@ -17,19 +17,21 @@ jobs:
           sudo swapon /swapfile
           df -h
 
-      - name: Install Build Dependencies & Clang 14
+      - name: Install Build Dependencies & Clang 18
         run: |
           sudo apt-get update
           sudo apt-get install -y bc bison build-essential ccache curl flex git \
             libelf-dev libssl-dev python3 python3-pip unzip wget zip kmod cpio \
-            clang-14 lld-14 llvm-14 binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi
-          sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-14 100
-          sudo update-alternatives --install /usr/bin/ld.lld ld.lld /usr/bin/ld.lld-14 100
-          sudo update-alternatives --install /usr/bin/llvm-ar llvm-ar /usr/bin/llvm-ar-14 100
-          sudo update-alternatives --install /usr/bin/llvm-nm llvm-nm /usr/bin/llvm-nm-14 100
-          sudo update-alternatives --install /usr/bin/llvm-objcopy llvm-objcopy /usr/bin/llvm-objcopy-14 100
-          sudo update-alternatives --install /usr/bin/llvm-objdump llvm-objdump /usr/bin/llvm-objdump-14 100
-          sudo update-alternatives --install /usr/bin/llvm-strip llvm-strip /usr/bin/llvm-strip-14 100
+            clang-18 lld-18 llvm-18 binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi
+          sudo update-alternatives --set clang /usr/bin/clang-18 || sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-18 200
+          sudo update-alternatives --set ld.lld /usr/bin/ld.lld-18 || sudo update-alternatives --install /usr/bin/ld.lld ld.lld /usr/bin/ld.lld-18 200
+          sudo update-alternatives --set llvm-ar /usr/bin/llvm-ar-18 || sudo update-alternatives --install /usr/bin/llvm-ar llvm-ar /usr/bin/llvm-ar-18 200
+          sudo update-alternatives --set llvm-nm /usr/bin/llvm-nm-18 || sudo update-alternatives --install /usr/bin/llvm-nm llvm-nm /usr/bin/llvm-nm-18 200
+          sudo update-alternatives --set llvm-objcopy /usr/bin/llvm-objcopy-18 || sudo update-alternatives --install /usr/bin/llvm-objcopy llvm-objcopy /usr/bin/llvm-objcopy-18 200
+          sudo update-alternatives --set llvm-objdump /usr/bin/llvm-objdump-18 || sudo update-alternatives --install /usr/bin/llvm-objdump llvm-objdump /usr/bin/llvm-objdump-18 200
+          sudo update-alternatives --set llvm-strip /usr/bin/llvm-strip-18 || sudo update-alternatives --install /usr/bin/llvm-strip llvm-strip /usr/bin/llvm-strip-18 200
+          clang --version
+          ld.lld --version
 
       - name: Checkout RTL8812AU Aircrack-ng Driver
         uses: actions/checkout@v4
@@ -49,8 +51,9 @@ jobs:
           set -eo pipefail
           cd $GITHUB_WORKSPACE/gki-5.10
           git fetch --depth=1 origin a4da8996fdea && git checkout a4da8996fdea || true
+          head -n 5 Makefile
 
-          MAKE_ARGS="O=out ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-"
+          MAKE_ARGS="O=out ARCH=arm64 CC=clang-18 LD=ld.lld-18 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-"
 
           make $MAKE_ARGS gki_defconfig
 
@@ -58,6 +61,13 @@ jobs:
             --set-str LOCALVERSION "-gki-ga4da8996fdea" \
             --disable LOCALVERSION_AUTO \
             --enable MODVERSIONS \
+            --disable LTO_CLANG_FULL \
+            --disable LTO_CLANG_THIN \
+            --enable LTO_NONE \
+            --disable DEBUG_INFO \
+            --disable DEBUG_INFO_BTF \
+            --disable DEBUG_INFO_DWARF5 \
+            --enable DEBUG_INFO_NONE \
             --enable MAC80211 \
             --enable MAC80211_MESH \
             --enable MAC80211_LEDS \
@@ -103,7 +113,7 @@ jobs:
           cd $GITHUB_WORKSPACE/rtl8812au
           sed -i 's/CONFIG_PLATFORM_I386_PC = y/CONFIG_PLATFORM_I386_PC = n/' Makefile
           sed -i 's/CONFIG_PLATFORM_ARM64_RPI = n/CONFIG_PLATFORM_ARM64_RPI = y/' Makefile
-          make -j$(nproc) ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 \
+          make -j$(nproc) ARCH=arm64 CC=clang-18 LD=ld.lld-18 LLVM=1 LLVM_IAS=1 \
             CROSS_COMPILE=aarch64-linux-gnu- \
             KSRC=$GITHUB_WORKSPACE/gki-5.10/out \
             KVER=5.10.272-gki-ga4da8996fdea \
