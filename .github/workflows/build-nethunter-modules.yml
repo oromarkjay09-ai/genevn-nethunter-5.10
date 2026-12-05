@@ -37,7 +37,6 @@ jobs:
       - name: Clone Android12-5.10 GKI Kernel Source (5.10.269 Tag/Branch)
         run: |
           HOST="android"".googlesource.com"
-          # Fetch android12-5.10-lts which tracks the latest 5.10.269+ GKI LTS release
           git clone --depth=1 -b android12-5.10-lts "https://${HOST}/kernel/common" $HOME/kernel || \
           git clone --depth=1 -b android12-5.10 "https://${HOST}/kernel/common" $HOME/kernel
           cd $HOME/kernel
@@ -56,7 +55,6 @@ jobs:
 
           make $MAKE_ARGS gki_defconfig
 
-          # Match your exact 5.10.269-gki localversion & module CRC settings
           ./scripts/config --file out/.config \
             --set-str LOCALVERSION "-gki" \
             --disable LOCALVERSION_AUTO \
@@ -122,7 +120,6 @@ jobs:
 
           make $MAKE_ARGS olddefconfig
 
-          # Compile vmlinux + modules so Module.symvers is generated for out-of-tree drivers
           make -j$(nproc) $MAKE_ARGS Image modules 2>&1 | tee build.log || {
             echo "=== BUILD ERRORS ==="
             grep -E "error:|undefined symbol|Error 1" build.log | tail -n 30 || true
@@ -138,15 +135,20 @@ jobs:
           git clone --depth=1 -b v5.6.4.2 "https://${GH_HOST}/aircrack-ng/rtl8812au.git" $HOME/rtl8812au
           cd $HOME/rtl8812au
 
-          # Disable x86 flags and build cleanly for arm64 with Clang
+          # Disable x86 flags, enable ARM64, and bypass Clang -Werror uninitialized checks
           sed -i 's/CONFIG_PLATFORM_I386_PC = y/CONFIG_PLATFORM_I386_PC = n/' Makefile
           sed -i 's/CONFIG_PLATFORM_ARM64_RPI = n/CONFIG_PLATFORM_ARM64_RPI = y/' Makefile
+          sed -i 's/^EXTRA_CFLAGS +=/EXTRA_CFLAGS += -Wno-error -Wno-uninitialized -Wno-sometimes-uninitialized/' Makefile
+
           make -j$(nproc) ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 \
             CROSS_COMPILE=aarch64-linux-gnu- \
+            KCFLAGS="-Wno-error -Wno-uninitialized -Wno-sometimes-uninitialized" \
             KSRC=$HOME/kernel/out \
             KVER=$(cat $HOME/kernel/out/include/config/kernel.release) \
-            modules || echo "Skipping rtl8812au if 5.10 header mismatch"
-          find . -name "*.ko" -exec cp {} $HOME/kernel/out/modules_out/ \; || true
+            modules
+
+          find . -name "*.ko" -exec cp {} $HOME/kernel/out/modules_out/ \;
+          ls -lh $HOME/kernel/out/modules_out/*.ko
 
       - name: Package KernelSU Next Module Zip (NetHunter-Drivers-genevn.zip)
         run: |
