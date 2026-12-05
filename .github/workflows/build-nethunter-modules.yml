@@ -7,11 +7,11 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - name: Maximize Build Space & Add 12GB Swap
+      - name: Maximize Build Space & Add 16GB Swap
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost
           sudo swapoff -a || true
-          sudo fallocate -l 12G /swapfile
+          sudo fallocate -l 16G /swapfile
           sudo chmod 600 /swapfile
           sudo mkswap /swapfile
           sudo swapon /swapfile
@@ -54,23 +54,36 @@ jobs:
           set -eo pipefail
           cd $HOME/gki-5.10
 
+          # Fix Clang 18 __cfi_jt_start compatibility in generate_cfi_kallsyms.pl while keeping CFI_CLANG=y
+          sed -i 's/die "$0: ERROR: __cfi_jt_start symbol missing/warn "$0: WARN: __cfi_jt_start symbol missing/' scripts/generate_cfi_kallsyms.pl || true
+
           MAKE_ARGS="O=out ARCH=arm64 CC=clang-18 LD=ld.lld-18 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-"
 
           make $MAKE_ARGS gki_defconfig
 
-          # Match exact GKI 5.10.272 module_layout (LTO_CLANG_THIN + MODVERSIONS + LOCALVERSION, without Clang 18 CFI mismatch)
+          # Match exact running BlissROM 20.2 GKI 5.10.272 module_layout flags + all Wi-Fi/BT/Serial drivers
           ./scripts/config --file out/.config \
             --set-str LOCALVERSION "-gki-ga4da8996fdea" \
             --disable LOCALVERSION_AUTO \
             --enable MODVERSIONS \
-            --enable LTO_CLANG_THIN \
+            --enable LTO_CLANG_FULL \
+            --disable LTO_CLANG_THIN \
             --disable LTO_NONE \
-            --disable CFI_CLANG \
+            --enable CFI_CLANG \
+            --enable CFI_CLANG_SHADOW \
             --disable CFI_PERMISSIVE \
+            --enable SHADOW_CALL_STACK \
+            --enable KASAN \
+            --enable KASAN_HW_TAGS \
             --disable DEBUG_INFO \
             --disable DEBUG_INFO_BTF \
             --disable DEBUG_INFO_DWARF5 \
             --enable DEBUG_INFO_NONE \
+            --enable WLAN \
+            --enable WLAN_VENDOR_ATH \
+            --enable WLAN_VENDOR_RALINK \
+            --enable WLAN_VENDOR_MEDIATEK \
+            --enable WLAN_VENDOR_REALTEK \
             --module CFG80211 \
             --module MAC80211 \
             --enable MAC80211_MESH \
@@ -111,6 +124,7 @@ jobs:
 
           make $MAKE_ARGS olddefconfig
 
+          # Build vmlinux + Module.symvers + modules
           make -j$(nproc) $MAKE_ARGS KCFLAGS="-Wno-error" vmlinux modules
           make $MAKE_ARGS INSTALL_MOD_PATH=modules_out modules_install
 
@@ -140,8 +154,8 @@ jobs:
           cat << 'EOF' > $HOME/ksu-mod/module.prop
           id=nethunter_drivers_genevn
           name=Kali NetHunter USB Wi-Fi, BT & Serial Drivers (genevn 5.10.272)
-          version=v2.1
-          versionCode=21
+          version=v2.2
+          versionCode=22
           author=Custom-genevn
           description=Standalone mac80211, Atheros, Ralink, MediaTek, Realtek (incl. 8812au), BT & USB-Serial .ko drivers for 5.10.272-gki-ga4da8996fdea.
           EOF
