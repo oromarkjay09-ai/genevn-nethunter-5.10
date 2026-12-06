@@ -73,6 +73,25 @@ jobs:
             --enable WLAN_VENDOR_REALTEK \
             --module CFG80211 \
             --module MAC80211 \
+             - name: Configure & Build Exact 5.10.272-gki Modules With Real Phone CRCs
+        run: |
+          set -eo pipefail
+          cd $HOME/gki-5.10
+          mkdir -p out
+          sed -i 's/die "/warn "/g' scripts/generate_cfi_kallsyms.pl || true
+          cp $GITHUB_WORKSPACE/user-repo/bliss_5.10.272.config out/.config
+          MAKE_ARGS="O=out ARCH=arm64 CC=clang-18 LD=ld.lld-18 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-"
+          ./scripts/config --file out/.config \
+            --set-str LOCALVERSION "-gki-ga4da8996fdea" \
+            --disable LOCALVERSION_AUTO \
+            --enable MODVERSIONS \
+            --enable WLAN \
+            --enable WLAN_VENDOR_ATH \
+            --enable WLAN_VENDOR_RALINK \
+            --enable WLAN_VENDOR_MEDIATEK \
+            --enable WLAN_VENDOR_REALTEK \
+            --module CFG80211 \
+            --module MAC80211 \
             --enable MAC80211_MESH \
             --enable MAC80211_LEDS \
             --module ATH_COMMON \
@@ -126,22 +145,19 @@ jobs:
                   with open(symfile) as f:
                       lines = f.readlines()
                   updated = []
-                  seen = set()
+                  matched = 0
                   for line in lines:
                       parts = line.rstrip('\r\n').split('\t')
                       if len(parts) >= 4:
                           if parts[1] in phone_crcs:
                               parts[0] = phone_crcs[parts[1]]
-                              seen.add(parts[1])
+                              matched += 1
                           while len(parts) < 5:
                               parts.append('')
                           updated.append('\t'.join(parts[:5]) + '\n')
-                  for sym, crc in phone_crcs.items():
-                      if sym not in seen:
-                          updated.append(f'{crc}\t{sym}\tvmlinux\tEXPORT_SYMBOL\t\n')
                   with open(symfile, 'w') as f:
                       f.writelines(updated)
-                  print(f'Injected {len(phone_crcs)} real phone CRCs into {symfile}')
+                  print(f'Updated {matched} existing symbols with real phone CRCs in {symfile}')
               except FileNotFoundError:
                   pass
           EOF
@@ -169,7 +185,7 @@ jobs:
           rm -f $HOME/ksu-mod/system/lib/modules/nethunter/cfg80211.ko
           echo "=== PACKAGED .KO DRIVERS ==="
           ls -lh $HOME/ksu-mod/system/lib/modules/nethunter/
-          printf "id=nethunter_drivers_genevn\nname=Kali NetHunter USB Wi-Fi, BT & Serial Drivers (genevn 5.10.272)\nversion=v2.5\nversionCode=25\nauthor=Custom-genevn\ndescription=Real phone CRC matched mac80211, Atheros, Ralink, MediaTek, Realtek (incl. 8812au), BT & USB-Serial .ko drivers for 5.10.272-gki-ga4da8996fdea.\n" > $HOME/ksu-mod/module.prop
+          printf "id=nethunter_drivers_genevn\nname=Kali NetHunter USB Wi-Fi, BT & Serial Drivers (genevn 5.10.272)\nversion=v2.6\nversionCode=26\nauthor=Custom-genevn\ndescription=Real phone CRC matched mac80211, Atheros, Ralink, MediaTek, Realtek (incl. 8812au), BT & USB-Serial .ko drivers for 5.10.272-gki-ga4da8996fdea.\n" > $HOME/ksu-mod/module.prop
           printf "\043!/system/bin/sh\nMODDIR=\${0%%/*}\nKODIR=\"\$MODDIR/system/lib/modules/nethunter\"\nsleep 15\nfor mod in mac80211 ath ath9k_hw ath9k_common ath9k_htc rtl8187 rt2x00lib rt2x00usb rt2800lib rt2800usb mt76 mt76-usb mt7601u mt76x02-lib mt76x02-usb mt76x0-common mt76x0u mt76x2-common mt76x2u 88XXau btintel btrtl btusb usbserial cp210x ch341 pl2303 ftdi_sio; do\n  [ -f \"\$KODIR/\${mod}.ko\" ] && insmod \"\$KODIR/\${mod}.ko\" 2>/dev/null\ndone\n" > $HOME/ksu-mod/service.sh
           chmod 755 $HOME/ksu-mod/service.sh
           printf "\043!/system/bin/sh\nKODIR=\"/data/adb/modules/nethunter_drivers_genevn/system/lib/modules/nethunter\"\nfor mod in mac80211 ath ath9k_hw ath9k_common ath9k_htc rtl8187 rt2x00lib rt2x00usb rt2800lib rt2800usb mt76 mt76-usb mt7601u mt76x02-lib mt76x02-usb mt76x0-common mt76x0u mt76x2-common mt76x2u 88XXau btintel btrtl btusb usbserial cp210x ch341 pl2303 ftdi_sio; do\n  if [ -f \"\$KODIR/\${mod}.ko\" ]; then\n    insmod \"\$KODIR/\${mod}.ko\" 2>/dev/null && echo \"Loaded: \${mod}.ko\"\n  fi\ndone\n" > $HOME/ksu-mod/system/bin/load-nh-drivers
