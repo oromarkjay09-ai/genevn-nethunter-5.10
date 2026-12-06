@@ -17,7 +17,7 @@ jobs:
           sudo swapon /swapfile
           df -h
 
-      - name: Checkout User Repo (bliss_5.10.272.config)
+      - name: Checkout User Repo (bliss_5.10.272.config & phone_Module.symvers)
         uses: actions/checkout@v4
         with:
           path: user-repo
@@ -55,13 +55,12 @@ jobs:
           sed -i 's/^SUBLEVEL = .*/SUBLEVEL = 272/' Makefile
           head -n 5 Makefile
 
-      - name: Configure & Build Exact 5.10.272-gki Modules
+      - name: Configure & Build Exact 5.10.272-gki Modules With Real Phone CRCs
         run: |
           set -eo pipefail
           cd $HOME/gki-5.10
           mkdir -p out
 
-          # Fix Clang 18 __cfi_jt_start & __cfi_jt_end compatibility in generate_cfi_kallsyms.pl
           sed -i 's/die "/warn "/g' scripts/generate_cfi_kallsyms.pl || true
 
           # Copy exact running BlissROM 20.2 /proc/config.gz
@@ -69,7 +68,6 @@ jobs:
 
           MAKE_ARGS="O=out ARCH=arm64 CC=clang-18 LD=ld.lld-18 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-"
 
-          # Keep exact running config intact, only add Wi-Fi, BT & Serial modules
           ./scripts/config --file out/.config \
             --set-str LOCALVERSION "-gki-ga4da8996fdea" \
             --disable LOCALVERSION_AUTO \
@@ -119,13 +117,50 @@ jobs:
 
           make $MAKE_ARGS olddefconfig
 
-          # Build modules + vmlinux (generates exact Module.symvers matching bliss_5.10.272.config)
+          # Step 1: Build vmlinux + initial modules so generated symvers exist
           make -j$(nproc) $MAKE_ARGS KCFLAGS="-Wno-error" modules_prepare
           make -j$(nproc) $MAKE_ARGS KCFLAGS="-Wno-error" vmlinux || true
           make -j$(nproc) $MAKE_ARGS KCFLAGS="-Wno-error" modules
+
+          # Step 2: Override generated symvers with exact 4,041 real CRCs from phone_Module.symvers
+          python3 - << 'EOF'
+          import os
+          phone_crcs = {}
+          sym_path = os.path.join(os.environ['GITHUB_WORKSPACE'], 'user-repo', 'phone_Module.symvers')
+          with open(sym_path) as f:
+              for line in f:
+                  parts = line.strip().split('\t')
+                  if len(parts) >= 2:
+                      phone_crcs[parts[1]] = parts[0]
+
+          for symfile in ['out/vmlinux.symvers', 'out/Module.symvers']:
+              try:
+                  with open(symfile) as f:
+                      lines = f.readlines()
+                  updated = []
+                  seen = set()
+                  for line in lines:
+                      parts = line.rstrip('\n').split('\t')
+                      if len(parts) >= 2 and parts[1] in phone_crcs:
+                          parts[0] = phone_crcs[parts[1]]
+                          seen.add(parts[1])
+                      updated.append('\t'.join(parts) + '\n')
+                  for sym, crc in phone_crcs.items():
+                      if sym not in seen:
+                          updated.append(f'{crc}\t{sym}\tvmlinux\tEXPORT_SYMBOL\n')
+                  with open(symfile, 'w') as f:
+                      f.writelines(updated)
+                  print(f'Injected {len(phone_crcs)} real phone CRCs into {symfile}')
+              except FileNotFoundError:
+                  pass
+          EOF
+
+          # Step 3: Re-run modpost & final .ko linking with real phone CRCs
+          find out -name "*.mod.c" -o -name "*.mod.o" -o -name "*.ko" -delete
+          make -j$(nproc) $MAKE_ARGS KCFLAGS="-Wno-error" modules
           make $MAKE_ARGS INSTALL_MOD_PATH=modules_out modules_install
 
-          # Build standalone 88XXau.ko (fix GCC-only -Wno-stringop-overread flag for Clang 18)
+          # Step 4: Build standalone 88XXau.ko against exact real phone Module.symvers
           cd $GITHUB_WORKSPACE/rtl8812au
           sed -i 's/CONFIG_PLATFORM_I386_PC = y/CONFIG_PLATFORM_I386_PC = n/' Makefile
           sed -i 's/CONFIG_PLATFORM_ARM64_RPI = n/CONFIG_PLATFORM_ARM64_RPI = y/' Makefile
@@ -153,10 +188,10 @@ jobs:
           cat << 'EOF' > $HOME/ksu-mod/module.prop
           id=nethunter_drivers_genevn
           name=Kali NetHunter USB Wi-Fi, BT & Serial Drivers (genevn 5.10.272)
-          version=v2.3
-          versionCode=23
+          version=v2.4
+          versionCode=24
           author=Custom-genevn
-          description=Exact bliss_5.10.272.config mac80211, Atheros, Ralink, MediaTek, Realtek (incl. 8812au), BT & USB-Serial .ko drivers for 5.10.272-gki-ga4da8996fdea.
+          description=Real phone CRC matched mac80211, Atheros, Ralink, MediaTek, Realtek (incl. 8812au), BT & USB-Serial .ko drivers for 5.10.272-gki-ga4da8996fdea.
           EOF
 
           cat << 'EOF' > $HOME/ksu-mod/service.sh
@@ -173,35 +208,3 @@ jobs:
           cat << 'EOF' > $HOME/ksu-mod/system/bin/load-nh-drivers
           #!/system/bin/sh
           KODIR="/data/adb/modules/nethunter_drivers_genevn/system/lib/modules/nethunter"
-          for mod in mac80211 ath ath9k_hw ath9k_common ath9k_htc rtl8187 rt2x00lib rt2x00usb rt2800lib rt2800usb mt76 mt76-usb mt7601u mt76x02-lib mt76x02-usb mt76x0-common mt76x0u mt76x2-common mt76x2u 88XXau btintel btrtl btusb usbserial cp210x ch341 pl2303 ftdi_sio; do
-            if [ -f "$KODIR/${mod}.ko" ]; then
-              insmod "$KODIR/${mod}.ko" 2>/dev/null && echo "Loaded: ${mod}.ko"
-            fi
-          done
-          EOF
-          chmod 755 $HOME/ksu-mod/system/bin/load-nh-drivers
-
-          cat << 'EOF' > $HOME/ksu-mod/META-INF/com/google/android/update-binary
-          #!/sbin/sh
-          umask 022
-          ui_print() { echo -e "ui_print $1\nui_print" >> /proc/self/fd/$2; }
-          OUTFD=$2
-          ZIPFILE=$3
-          ui_print "- Installing Kali NetHunter Drivers (5.10.272-gki-ga4da8996fdea)..." $OUTFD
-          mkdir -p /data/adb/modules_update/nethunter_drivers_genevn
-          unzip -o "$ZIPFILE" -d /data/adb/modules_update/nethunter_drivers_genevn >&2
-          chmod -R 755 /data/adb/modules_update/nethunter_drivers_genevn/service.sh /data/adb/modules_update/nethunter_drivers_genevn/system/bin
-          ui_print "- Done! Reboot to load drivers." $OUTFD
-          exit 0
-          EOF
-          echo "#MAGISK" > $HOME/ksu-mod/META-INF/com/google/android/updater-script
-
-          cd $HOME/ksu-mod
-          zip -r9 $GITHUB_WORKSPACE/NetHunter-Drivers-genevn-5.10.272.zip *
-
-      - name: Upload KernelSU Driver Module
-        uses: actions/upload-artifact@v4
-        with:
-          name: NetHunter-Drivers-genevn-5.10.272
-          path: NetHunter-Drivers-genevn-5.10.272.zip
-          retention-days: 14
